@@ -51,3 +51,13 @@ CloudTask utilizes a fully serverless architecture on AWS:
 * **Week 7:** Lambda CRUD Functions & DynamoDB API Gateway Setup
 * **Phase 2 (Week 9):** Full App with S3 File Uploads & Demo Video
 * **Phase 3 (Week 15):** Final Report & Live Class Presentation
+
+* ---
+
+## Project Security Governance
+
+- **User Authentication & Identity:** Set up and configured **Amazon Cognito User Pool** (`cloudtask-user-pool`) and App Client for single-page application (SPA) integration.
+- **Access Control & IAM Policies:** Designed and implemented custom **IAM Execution Roles** ensuring least-privilege security standards for AWS resources.
+- **KMS & Data Encryption Strategy:** Defined security protocols and KMS encryption settings for at-rest data protection across AWS services.
+- **Cost Governance:** Configured **AWS Budgets** ($0.01 threshold) to ensure zero-cost compliance and resource monitoring.
+- **Repository & Project Setup:** Established initial repository structure, architecture guidelines, and academic project compliance.
