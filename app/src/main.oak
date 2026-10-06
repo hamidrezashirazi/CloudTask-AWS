@@ -1,0 +1,160 @@
+// CloudTask server (based on Albatross by thesephist, MIT License)
+//
+// All settings come from environment variables so the same code runs on a
+// laptop, an EC2 instance under systemd, or in a container:
+//
+//   CLOUDTASK_PORT        port to listen on            (default 9888)
+//   CLOUDTASK_STATIC_DIR  directory of static assets   (default ./static)
+//   CLOUDTASK_DATA_FILE   path to the JSON database    (default ./data/db.json)
+//   CLOUDTASK_MAX_BODY    max PUT body size in bytes   (default 1048576)
+//   CLOUDTASK_AUTH        base64 of "user:password" to require HTTP Basic auth
+//                         (unset = no auth; only acceptable on localhost)
+
+std := import('std')
+str := import('str')
+fmt := import('fmt')
+fs := import('fs')
+path := import('path')
+http := import('http')
+json := import('json')
+
+Env := env()
+Port := int(Env.CLOUDTASK_PORT) |> std.default(9888)
+StaticDir := Env.CLOUDTASK_STATIC_DIR |> std.default('./static')
+DataFile := Env.CLOUDTASK_DATA_FILE |> std.default('./data/db.json')
+BackupFile := DataFile + '.bak'
+MaxBody := int(Env.CLOUDTASK_MAX_BODY) |> std.default(1048576)
+AuthToken := Env.CLOUDTASK_AUTH
+
+EmptyDB := '{ "categories": [], "tasks": [] }'
+
+// --- startup: make sure the data directory and database exist ---
+
+if mkdir(path.dir(DataFile)).type = :error -> {
+	std.println('error: could not create data directory for', DataFile)
+	exit(1)
+}
+if fs.statFile(DataFile) = ? -> {
+	if fs.writeFile(DataFile, EmptyDB) = ? -> {
+		std.println('error: could not create db at', DataFile)
+		exit(1)
+	}
+}
+
+// --- response helpers ---
+
+fn text(status, body) {
+	status: status
+	headers: { 'Content-Type': http.MimeTypes.txt }
+	body: body
+}
+
+Unauthorized := {
+	status: 401
+	headers: {
+		'Content-Type': http.MimeTypes.txt
+		'WWW-Authenticate': 'Basic realm="CloudTask"'
+	}
+	body: 'unauthorized'
+}
+
+// --- auth ---
+
+fn authorized?(req) if AuthToken {
+	? -> true
+	_ -> req.headers.Authorization = 'Basic ' + AuthToken
+}
+
+// wraps a route handler so it requires auth when CLOUDTASK_AUTH is set
+fn protected(handler) fn(req, end) if authorized?(req) {
+	true -> handler(req, end)
+	_ -> end(Unauthorized)
+}
+
+// --- validation ---
+
+// accepts only a JSON object shaped like { categories: [...], tasks: [...] }
+fn validDB?(body) if parsed := json.parse(body) {
+	:error -> false
+	_ -> if type(parsed) {
+		:object -> type(parsed.categories) = :list & type(parsed.tasks) = :list
+		_ -> false
+	}
+}
+
+// --- handlers ---
+
+fn serveIndex(req, end) with fs.readFile(path.join(StaticDir, 'dyn-index.html')) fn(file) if file {
+	? -> end(http.NotFound)
+	_ -> with fs.readFile(DataFile) fn(dataFile) if dataFile {
+		? -> end(text(500, 'error: could not read db'))
+		_ -> end({
+			status: 200
+			headers: { 'Content-Type': http.MimeTypes.html }
+			// escape "</" so task text can't close the <script> tag (XSS)
+			body: file |> fmt.format({ preload: dataFile |> str.replace('</', '<\\/') })
+		})
+	}
+}
+
+fn getTasks(req, end) with fs.readFile(DataFile) fn(file) if file {
+	? -> end(text(500, 'error: could not read db'))
+	_ -> end({
+		status: 200
+		headers: { 'Content-Type': http.MimeTypes.json }
+		body: file
+	})
+}
+
+fn putTasks(req, end) if {
+	len(req.body) > MaxBody -> end(text(413, 'error: request too large'))
+	!validDB?(req.body) -> end(text(400, 'error: invalid task data'))
+	// keep the previous version as a one-step backup before overwriting
+	_ -> with fs.readFile(DataFile) fn(previous) {
+		fn save() with fs.writeFile(DataFile, req.body) fn(res) if res {
+			? -> end(text(500, 'error: could not save'))
+			_ -> end(text(201, ''))
+		}
+		if previous {
+			? -> save()
+			_ -> with fs.writeFile(BackupFile, previous) fn(_) save()
+		}
+	}
+}
+
+// --- routes (matched in order) ---
+
+server := http.Server()
+
+// unauthenticated health check for load balancers / uptime monitors
+with server.route('/health') fn(params) fn(req, end) if req.method {
+	'GET' -> end(text(200, 'ok'))
+	_ -> end(http.MethodNotAllowed)
+}
+
+with server.route('/tasks') fn(params) protected(fn(req, end) if req.method {
+	'GET' -> getTasks(req, end)
+	'PUT' -> putTasks(req, end)
+	_ -> end(http.MethodNotAllowed)
+})
+
+with server.route('/') fn(params) protected(fn(req, end) if req.method {
+	'GET' -> serveIndex(req, end)
+	_ -> end(http.MethodNotAllowed)
+})
+
+with server.route('/*staticPath') fn(params) protected(fn(req, end) {
+	// block path traversal, e.g. /..%2f..%2fetc/passwd
+	if str.contains?(params.staticPath, '..') {
+		true -> end(http.NotFound)
+		_ -> http.handleStatic(path.join(StaticDir, params.staticPath))(req, end)
+	}
+})
+
+server.start(Port)
+std.println('CloudTask running at port', Port)
+std.println('  data file:', DataFile)
+std.println('  auth:', if AuthToken {
+	? -> 'DISABLED (set CLOUDTASK_AUTH before exposing this server)'
+	_ -> 'HTTP Basic'
+})
