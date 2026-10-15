@@ -1,0 +1,15 @@
+version = 0.1
+[default]
+[default.deploy]
+[default.deploy.parameters]
+stack_name = "todo-houessou-com-attachments-service"
+s3_prefix = "todo-houessou-com-attachments-service"
+capabilities = "CAPABILITY_NAMED_IAM"
+image_repositories = []
+disable_rollback = true
+resolve_s3 = true
+parameter_overrides = "FrontendOrigin=\"http://localhost:5173\""
+confirm_changeset = true
+
+[default.global.parameters]
+region = "us-east-2"
