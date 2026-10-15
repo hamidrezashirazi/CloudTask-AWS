@@ -1,0 +1,16 @@
+version = 0.1
+[default]
+[default.deploy]
+[default.deploy.parameters]
+stack_name = "todo-houessou-com"
+s3_prefix = "todo-houessou-com"
+region = "us-east-2"
+capabilities = "CAPABILITY_IAM"
+image_repositories = []
+resolve_s3 = true
+confirm_changeset = true
+disable_rollback = true
+parameter_overrides = "FrontendOrigin=\"http://localhost:5173\""
+
+[default.global.parameters]
+region = "us-east-2"
