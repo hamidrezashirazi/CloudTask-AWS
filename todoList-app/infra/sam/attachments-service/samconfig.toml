@@ -8,7 +8,6 @@ capabilities = "CAPABILITY_NAMED_IAM"
 image_repositories = []
 disable_rollback = true
 resolve_s3 = true
-parameter_overrides = "FrontendOrigin=\"http://localhost:5173\""
 confirm_changeset = true
 
 [default.global.parameters]
