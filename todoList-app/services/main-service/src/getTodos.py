@@ -51,7 +51,7 @@ def getTodos(userID):
     items = json.dumps(todoList)
     data = json.loads(items)
     response = defaultdict(list)
-    sortedData1 = sorted(data["todos"], key = lambda i: i["dateCreated"], reverse=True)
+    sortedData1 = sorted(data.get("todos", []), key = lambda i: i["dateCreated"], reverse=True)
     sortedData2 = sorted(sortedData1, key = lambda i: i["dateDue"])
     sortedData3 = sorted(sortedData2, key = lambda i: i["completed"])
     response = defaultdict(list)
@@ -78,7 +78,7 @@ def getSearchedTodos(userID, filter):
     
     for item in data["todos"]:
         todo = {}
-        if re.search(filter, item["title"], re.IGNORECASE): 
+        if re.search(re.escape(filter), item["title"], re.IGNORECASE): 
             todo["todoID"] = item["todoID"]
             todo["userID"] = item["userID"]
             todo["dateCreated"] = item["dateCreated"]
@@ -101,7 +101,7 @@ def lambda_handler(event, context):
         logger.info(response)
     else:
         print(f"Getting filtered for user {userID}")
-        filter = event["queryStringParameters"]["search"]
+        filter = (event.get("queryStringParameters") or {}).get("search", "")
         response = getSearchedTodos(userID, filter)
         logger.info(response)
     return {

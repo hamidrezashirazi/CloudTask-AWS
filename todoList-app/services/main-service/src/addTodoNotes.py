@@ -17,6 +17,7 @@ def addTodoNotes(todoID, notes):
                 'S': todoID
             }
         },
+        ConditionExpression="attribute_exists(todoID)",
         UpdateExpression="SET notes = :b",
         ExpressionAttributeValues={':b': {'S': notes}}
     )

@@ -67,18 +67,49 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // New todo form
-    document.getElementById('newTodoForm')?.addEventListener('submit', (e: Event) => {
+    // Each call to addTodo creates a NEW item in DynamoDB (new random todoID), so a
+    // double click / double Enter used to create duplicate todos. The flag + disabled
+    // button make sure one submit sends exactly one request.
+    let addingTodo = false;
+    document.getElementById('newTodoForm')?.addEventListener('submit', async (e: Event) => {
         e.preventDefault();
-        const title = (document.getElementById('newTodoModalTitle') as HTMLInputElement).value;
+        if (addingTodo) return;
+        addingTodo = true;
+        const submitBtn = document.getElementById('newTodo-modal-button') as HTMLButtonElement | null;
+        if (submitBtn) submitBtn.disabled = true;
+
+        const title = (document.getElementById('newTodoModalTitle') as HTMLInputElement).value.trim();
         const dateDue = (document.getElementById('newTodoModalDateDue') as HTMLInputElement).value;
         const description = (document.getElementById('newTodoModalDescription') as HTMLTextAreaElement).value;
-        addTodo(dateDue, title, description);
+
+        const ok = await addTodo(dateDue, title, description);
+        if (ok) {
+            window.location.reload();
+        } else {
+            alert('Could not add the todo. Please try again.');
+            addingTodo = false;
+            if (submitBtn) submitBtn.disabled = false;
+        }
     });
 
     // Search todos
-    document.getElementById('searchTodosButton')?.addEventListener('click', () => {
-        // getSearchedTodos(filter, renderTodos); // wire up when ready
+    // The page has a search input but no search button, so search on Enter and
+    // (debounced) while typing. An empty box shows every todo again.
+    const searchInput = document.getElementById('searchTodosFilter') as HTMLInputElement | null;
+    const runSearch = () => getTodos(renderTodos, searchInput?.value ?? '');
+    let searchTimer: number | undefined;
+    searchInput?.addEventListener('input', () => {
+        window.clearTimeout(searchTimer);
+        searchTimer = window.setTimeout(runSearch, 300);
     });
+    searchInput?.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            window.clearTimeout(searchTimer);
+            runSearch();
+        }
+    });
+    document.getElementById('searchTodosButton')?.addEventListener('click', runSearch);
 
     // Show all todos
     document.getElementById('showAllTodosButton')?.addEventListener('click', () => {
@@ -93,6 +124,15 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!btn?.dataset?.todoid) return;
         const todoID = btn.dataset.todoid;
         localStorage.setItem('todoID', todoID);
+        // Clear the previous todo's details so they don't flash while the new ones load.
+        const resetEl = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+        resetEl('descriptionTitle', 'Loading…');
+        resetEl('descriptionDescription', '');
+        resetEl('descriptionDateDue', '');
+        resetEl('descriptionDateCreated', '');
+        resetEl('filesList', '');
+        const notesEl = document.getElementById('descriptionNotes') as HTMLTextAreaElement | null;
+        if (notesEl) notesEl.value = '';
         getTodo(todoID, updateModal);
     });
 
@@ -108,13 +148,22 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('saveNotesButton')?.addEventListener('click', () => {
         const todoID = localStorage.getItem('todoID')!;
         const notes = (document.getElementById('descriptionNotes') as HTMLTextAreaElement).value;
-        addTodoNotes(todoID, notes);
+        addTodoNotes(todoID, notes).then(ok => {
+            if (!ok) alert('Could not save the notes. Please try again.');
+        });
     });
 
     // Mark completed
     document.getElementById('completedButton')?.addEventListener('click', () => {
         const todoID = localStorage.getItem('todoID')!;
-        completeTodo(todoID).then(markCompleted);
+        completeTodo(todoID).then(ok => {
+            if (!ok) {
+                alert('Could not mark the todo as complete. Please try again.');
+                return;
+            }
+            markCompleted();
+            getTodos(renderTodos); // refresh the card badge and the stats bar
+        });
     });
 
     // Delete todo
@@ -122,7 +171,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const todoID = localStorage.getItem('todoID')!;
         const title = document.getElementById('descriptionTitle')?.textContent ?? '';
         if (confirm(`You are about to delete ~${title}~`)) {
-            deleteTodo(todoID);
+            deleteTodo(todoID).then(ok => {
+                if (ok) {
+                    window.location.reload();
+                } else {
+                    alert('Could not delete the todo. Please try again.');
+                }
+            });
         }
     });
 
@@ -134,6 +189,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const file = input?.files?.[0];
         if (!file) return;
 
+        const uploadBtn = document.getElementById('uploadButton') as HTMLElement;
+        if (uploadBtn.dataset.busy === '1') return; // ignore double clicks while an upload runs
+        uploadBtn.dataset.busy = '1';
+
         const { showFileUploading, hideFileUploading, renderFiles, hideAddFilesForm: hideForm } = await import('../ui');
         showFileUploading(file.name);
 
@@ -142,16 +201,25 @@ document.addEventListener('DOMContentLoaded', () => {
             const { registerTodoFile, getTodoFiles } = await import('../api');
 
             const key = await uploadToS3(file, todoID);
-            await registerTodoFile(todoID, file.name, key);
+            // Previously the result of this call was ignored, so if the Files API
+            // rejected it the file reached S3 but never appeared in the list.
+            const registered = await registerTodoFile(todoID, file.name, key);
+            if (!registered) {
+                throw new Error('the file was uploaded to S3 but could not be saved to the Files API (check the browser console / CloudWatch logs)');
+            }
 
             hideFileUploading();
             hideForm();
+            const fileNameEl = document.getElementById('fileName');
+            if (fileNameEl) fileNameEl.textContent = 'Choose File';
             const files = await getTodoFiles(todoID);
             renderFiles(files);
         } catch (err) {
             hideFileUploading();
             console.error('[upload] file upload failed:', err);
             alert(`Upload failed: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+            uploadBtn.dataset.busy = '0';
         }
     });
 
@@ -165,7 +233,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!confirm('Delete this attachment?')) return;
         const { deleteTodoFile, getTodoFiles } = await import('../api');
         const { renderFiles } = await import('../ui');
-        await deleteTodoFile(todoID, fileID, filePath);
+        const deleted = await deleteTodoFile(todoID, fileID, filePath);
+        if (!deleted) alert('Could not delete the attachment. Please try again.');
         const files = await getTodoFiles(todoID);
         renderFiles(files);
     });

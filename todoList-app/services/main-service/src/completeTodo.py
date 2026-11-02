@@ -16,6 +16,7 @@ def completeTodo(todoID):
                 'S': todoID
             }
         },
+        ConditionExpression="attribute_exists(todoID)",
         UpdateExpression="SET completed = :b",
         ExpressionAttributeValues={':b': {'BOOL': True}}
     )

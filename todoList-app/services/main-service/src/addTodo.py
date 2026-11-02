@@ -8,12 +8,21 @@ from datetime import datetime
 client = boto3.client('dynamodb', region_name=os.environ.get('AWS_REGION', 'us-east-1'))
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
-dateTimeObj = datetime.now()
-
 def lambda_handler(event, context):
     logger.info(event)
     eventBody = json.loads(event["body"])
     userID = event["pathParameters"]["userID"]
+
+    title = (eventBody.get("title") or "").strip()
+    if not title:
+        return {
+            'statusCode': 400,
+            'headers': {
+                'Access-Control-Allow-Origin': os.environ.get('ALLOWED_ORIGIN', '*'),
+                'Content-Type': 'application/json'
+            },
+            'body': json.dumps({"status": "error", "message": "title is required"})
+        }
     todo = {}
     todo["todoID"] = {
         "S": str(uuid.uuid4())
@@ -22,19 +31,19 @@ def lambda_handler(event, context):
         "S": userID
         }
     todo["dateCreated"] = {
-        "S": str(dateTimeObj)
+        "S": str(datetime.now())  # evaluated per request, not once per cold start
         }
     todo["title"] = {
-        "S": eventBody["title"]
+        "S": title
         }    
     todo["description"] = {
-        "S": eventBody["description"]
+        "S": eventBody.get("description", "")
         }
     todo["notes"] = {
         "S": ""
         }
     todo["dateDue"] = {
-        "S": eventBody["dateDue"]
+        "S": eventBody.get("dateDue", "")
         }
     todo["completed"] = {
         "BOOL": False

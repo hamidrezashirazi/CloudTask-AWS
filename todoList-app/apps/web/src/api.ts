@@ -1,113 +1,122 @@
-import { config } from './config'; 
-import { Todo, TodosResponse } from "./types";
+import { config } from './config';
+import { Todo, TodosResponse, TodoFile, FilesResponse } from "./types";
 
-function getAuthHeader(): string {                                                                                                                                                                  
-    const sessionTokens = JSON.parse(localStorage.getItem('sessionTokens')!);                                                                                                                       
-    return sessionTokens.IdToken.jwtToken;                                                                                                                                                          
+function getAuthHeader(): string {
+    const sessionTokens = JSON.parse(localStorage.getItem('sessionTokens')!);
+    return sessionTokens.IdToken.jwtToken;
 }
 
-                                                                                                                                                                                                      
-async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T | null> {                                                                                                             
-    try {                                                                                                                                                                                           
-        const res = await fetch(url, {                                                                                                                                                              
-            ...options,                                                                                                                                                                             
-            headers: {                                                                                                                                                                            
+/**
+ * Thin wrapper around fetch.
+ *
+ * Returns the parsed JSON body ONLY when the server answered with a 2xx status.
+ * Anything else (404 "Not Found", 403, 500, network/CORS failure) returns null and
+ * logs the reason, so callers can no longer mistake an error body such as
+ * {"message":"Not Found"} for a successful result.
+ */
+async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T | null> {
+    try {
+        const res = await fetch(url, {
+            ...options,
+            headers: {
                 'Authorization': getAuthHeader(),
-                ...options.headers                                                                                                                                                                  
+                ...options.headers
             }
-        });                                                                                                                                                                                         
-                                                                                                                                                                                                
+        });
+
         if (res.status === 401) {
             window.location.href = './index.html';
-            return null;                                                                                                                                                                            
+            return null;
         }
-                                                                                                                                                                                                    
-        return res.json() as Promise<T>;                                                                                                                                                          
+
+        if (!res.ok) {
+            const detail = await res.text().catch(() => '');
+            console.error(`API ${options.method ?? 'GET'} ${url} failed: ${res.status} ${detail}`);
+            return null;
+        }
+
+        // Some responses may have an empty body; treat that as success with no data.
+        const text = await res.text();
+        return (text ? JSON.parse(text) : {}) as T;
     } catch (err) {
         console.error('API call failed:', err);
-        return null;                                                                                                                                                                                
+        return null;
     }
 }
 
-export async function getTodos(callback: (todos: Todo[]) => void): Promise<void> {                                                                                                                  
-    const userID = localStorage.getItem('userID');                                                                                                                                                  
-    const url = `${config.todoApiEndpoint}${userID}/todos`;                                                                                                                                         
-                                                                                                                                                                                                    
-    const data = await apiFetch<TodosResponse>(url);                                                                                                                                                
-    if (data) {                                                                                                                                                                                     
-        console.log('successfully loaded todos for ', userID);                                                                                                                                   
-        callback(data.todos);                                                                                                                                                                       
+export async function getTodos(callback: (todos: Todo[]) => void, search = ''): Promise<void> {
+    const userID = localStorage.getItem('userID');
+    const query = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    const url = `${config.todoApiEndpoint}${userID}/todos${query}`;
+
+    const data = await apiFetch<TodosResponse>(url);
+    if (data) {
+        console.log('successfully loaded todos for ', userID);
+        // The backend omits the "todos" key entirely when there are no results.
+        callback(data.todos ?? []);
     }
 }
 
 export async function getTodo(todoID: string, callback: (todo: Todo) => void): Promise<void> {
-    const userID = localStorage.getItem('userID');                                                                                                                                                  
-    const url = `${config.todoApiEndpoint}${userID}/todos/${todoID}`;  
+    const userID = localStorage.getItem('userID');
+    const url = `${config.todoApiEndpoint}${userID}/todos/${todoID}`;
 
     const data = await apiFetch<Todo>(url);
-    if (data) {                                                                                                                                                                                     
-        console.log('successfully loaded todo:', todoID);                                                                                                                                   
-        callback(data);                                                                                                                                                                       
+    if (data) {
+        console.log('successfully loaded todo:', todoID);
+        callback(data);
     }
 }
 
-export async function addTodo(dateDue: string, title: string, description: string): Promise<void> {
-    const userID = localStorage.getItem('userID');                                                                                                                                                  
+export async function addTodo(dateDue: string, title: string, description: string): Promise<boolean> {
+    const userID = localStorage.getItem('userID');
     const url = `${config.todoApiEndpoint}${userID}/todos/add`;
-    
-    const todo = {
-        title,                                                                                                                                                                                      
-        description,                                                                                                                                                                              
-        dateDue,
-    };
 
-    const options = {
+    const options: RequestInit = {
         headers: { 'Content-Type': 'application/json' },
         method: 'POST',
-        body: JSON.stringify(todo)
-    }
+        body: JSON.stringify({ title, description, dateDue }),
+    };
 
-    const data = await apiFetch<void>(url, options);
-    if (data !== null) {
-        window.location.reload();
-    }
+    const data = await apiFetch<{ status: string }>(url, options);
+    return data?.status === 'success';
 }
 
-export async function completeTodo(todoID: string): Promise<void> {
-    const userID = localStorage.getItem('userID');                                                                                                                                                  
+export async function completeTodo(todoID: string): Promise<boolean> {
+    const userID = localStorage.getItem('userID');
     const url = `${config.todoApiEndpoint}${userID}/todos/${todoID}/complete`;
 
-    await apiFetch<void>(url);
+    // The API route is POST /{userID}/todos/{todoID}/complete (a GET returns 404).
+    const data = await apiFetch<{ Update: string }>(url, { method: 'POST' });
+    return data?.Update === 'Success';
 }
 
-export async function deleteTodo(todoID: string): Promise<void> {
-    const userID = localStorage.getItem('userID');                                                                                                                                                  
+export async function deleteTodo(todoID: string): Promise<boolean> {
+    const userID = localStorage.getItem('userID');
     const url = `${config.todoApiEndpoint}${userID}/todos/${todoID}/delete`;
 
-    await apiFetch<void>(url);
-    window.location.reload();
-    
+    // The API route is DELETE /{userID}/todos/{todoID}/delete (a GET returns 404).
+    const data = await apiFetch<{ status: string }>(url, { method: 'DELETE' });
+    return data?.status === 'success';
 }
 
-export async function addTodoNotes(todoID: string, notes: string): Promise<void> {
+export async function addTodoNotes(todoID: string, notes: string): Promise<boolean> {
     const userID = localStorage.getItem('userID');
     const url = `${config.todoApiEndpoint}${userID}/todos/${todoID}/addnotes`;
 
-    const payload = { notes };
-
-    const options = {
+    const options: RequestInit = {
         headers: { 'Content-Type': 'application/json' },
         method: 'POST',
-        body: JSON.stringify(payload)
-    }
+        body: JSON.stringify({ notes }),
+    };
 
-    await apiFetch<void>(url, options);
-
+    const data = await apiFetch<{ Update: string }>(url, options);
+    return data?.Update === 'Success';
 }
 
-export async function getTodoFiles(todoID: string): Promise<import('./types').TodoFile[]> {
+export async function getTodoFiles(todoID: string): Promise<TodoFile[]> {
     const url = `${config.filesApiEndpoint}${todoID}/files`;
-    const data = await apiFetch<import('./types').FilesResponse>(url);
+    const data = await apiFetch<FilesResponse>(url);
     return data?.files ?? [];
 }
 
