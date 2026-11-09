@@ -1,5 +1,47 @@
 import { Todo, TodoFile } from './types';
 
+/**
+ * Todo titles, descriptions and file names are typed by the user and were being
+ * dropped into innerHTML unescaped, so a title like <img onerror=...> would run as
+ * script (stored XSS). Escape everything that is interpolated into HTML.
+ */
+function escapeHtml(value: unknown): string {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+/**
+ * Turn the stored attachment URL into a link the browser can open.
+ *
+ * The stored value is "https://<cdn>/<userID>/<todoID>/<uuid>-<fileName>" with the
+ * key written RAW (not encoded). S3 treats a literal "+" in a URL path as a space,
+ * so a key such as "me+test@mail.com/..." or a file called "a+b (1).pdf" would point
+ * at an object that does not exist and S3 answers 403 AccessDenied. We therefore
+ * percent-encode every path segment ourselves ("+" -> %2B, space -> %20, "@" -> %40).
+ * Only http(s) links are allowed (blocks javascript: URLs).
+ */
+function safeFileHref(filePath: string): string {
+    try {
+        const url = new URL(filePath);
+        if (url.protocol !== 'https:' && url.protocol !== 'http:') return '#';
+        const encoded = url.pathname
+            .split('/')
+            .map(seg => {
+                let raw = seg;
+                try { raw = decodeURIComponent(seg); } catch { /* literal % in the name */ }
+                return encodeURIComponent(raw);
+            })
+            .join('/');
+        return `${url.origin}${encoded}`;
+    } catch {
+        return '#';
+    }
+}
+
   function getElement(id: string): HTMLElement | null {
       return document.getElementById(id);
   }
@@ -67,16 +109,16 @@ import { Todo, TodoFile } from './types';
 <div class="col-md-4 mb-3">
   <div class="todo-card ${statusClass}">
     <div class="todo-card-top">
-      <span class="todo-title ${titleClass}">${todo.title}</span>
+      <span class="todo-title ${titleClass}">${escapeHtml(todo.title)}</span>
       ${badgeHtml}
     </div>
-    <p class="todo-desc">${todo.description}</p>
-    <p class="todo-due">📅 ${todo.dateDue || '—'}</p>
+    <p class="todo-desc">${escapeHtml(todo.description)}</p>
+    <p class="todo-due">📅 ${escapeHtml(todo.dateDue) || '—'}</p>
     <button type="button"
         class="todo-open-btn${todo.completed ? ' todo-open-btn-muted' : ''}"
         data-toggle="modal"
         data-target="#descriptionModal"
-        data-todoid="${todo.todoID}">
+        data-todoid="${escapeHtml(todo.todoID)}">
       Open
     </button>
   </div>
@@ -106,9 +148,9 @@ export function renderFiles(files: TodoFile[]): void {
         return;
     }
     list.innerHTML = files.map(f => `
-        <div class="d-flex align-items-center justify-content-between mb-1" data-fileid="${f.fileID}">
-            <a href="${f.filePath}" target="_blank" class="text-truncate mr-2" style="max-width:200px">${f.fileName}</a>
-            <button class="btn btn-sm btn-outline-danger delete-file-btn" data-fileid="${f.fileID}" data-filepath="${f.filePath}">&#x2715;</button>
+        <div class="d-flex align-items-center justify-content-between mb-1" data-fileid="${escapeHtml(f.fileID)}">
+            <a href="${escapeHtml(safeFileHref(f.filePath))}" target="_blank" rel="noopener noreferrer" class="text-truncate mr-2" style="max-width:200px">${escapeHtml(f.fileName)}</a>
+            <button class="btn btn-sm btn-outline-danger delete-file-btn" data-fileid="${escapeHtml(f.fileID)}" data-filepath="${escapeHtml(f.filePath)}">&#x2715;</button>
         </div>
     `).join('');
 }

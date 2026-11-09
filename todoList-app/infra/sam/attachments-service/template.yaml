@@ -5,7 +5,7 @@ Description: "Stack for todo-houessou-com attachement service"
 Parameters:
   FrontendOrigin:
     Type: String
-    Default: http://localhost:5173
+    Default: https://d22sbqs1xffj3v.cloudfront.net
     Description: "Website address allowed to call this API (CORS). After deploying the frontend, change the Default to your CloudFront URL, e.g. https://d123abc.cloudfront.net (no trailing slash)."
 
 Globals:

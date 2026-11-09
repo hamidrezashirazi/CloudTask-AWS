@@ -29,6 +29,8 @@ def getTodo(todoID):
             }
         }
     )
+    if "Item" not in response:
+        return None
     response = getTodoJson(response["Item"])
     return json.dumps(response)
 
@@ -37,6 +39,15 @@ def lambda_handler(event, context):
     todoID = event['pathParameters']['todoID']
     print(f'Getting todo: {todoID}')
     items = getTodo(todoID)
+    if items is None:
+        return {
+            'statusCode': 404,
+            'headers': {
+                'Access-Control-Allow-Origin': os.environ.get('ALLOWED_ORIGIN', '*'),
+                'Content-Type': 'application/json'
+            },
+            'body': json.dumps({"message": "Todo not found"})
+        }
     return {
         'statusCode': 200,
         'headers': {
