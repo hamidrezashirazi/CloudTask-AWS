@@ -3,10 +3,18 @@ Transform: AWS::Serverless-2016-10-31
 Description: "Stack for todo-houessou-com main service"
 
 Parameters:
+  ReminderEmail:
+    Type: String
+    Default: ''
+    Description: Email subscribed to task reminders (demo; leave empty to skip). Confirm the SNS email after deploy.
+
   FrontendOrigin:
     Type: String
     Default: https://d22sbqs1xffj3v.cloudfront.net
     Description: "Website address allowed to call this API (CORS). After deploying the frontend, change the Default to your CloudFront URL, e.g. https://d123abc.cloudfront.net (no trailing slash)."
+
+Conditions:
+  HasReminderEmail: !Not [!Equals [!Ref ReminderEmail, '']]
 
 Globals:
   Function:
@@ -198,6 +206,74 @@ Resources:
               Resource:
                 - !GetAtt 'TodoTable.Arn'
 
+  # ── Task reminders ─────────────────────────────────────────────────────
+  ReminderTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${AWS::StackName}-reminders"
+
+  ReminderEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasReminderEmail
+    Properties:
+      TopicArn: !Ref ReminderTopic
+      Protocol: email
+      Endpoint: !Ref ReminderEmail
+
+  ReminderSchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: publish-reminders
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref ReminderTopic
+
+  SetReminderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../../services/main-service/src
+      Handler: setReminder.lambda_handler
+      Environment:
+        Variables:
+          TODO_TABLE: !Ref TodoTable
+          REMINDER_TOPIC_ARN: !Ref ReminderTopic
+          SCHEDULER_ROLE_ARN: !GetAtt ReminderSchedulerRole.Arn
+      Events:
+        SetReminder:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref MainHttpApi
+            Path: /{userID}/todos/{todoID}/reminder
+            Method: POST
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt TodoTable.Arn
+            - Effect: Allow
+              Action:
+                - scheduler:CreateSchedule
+                - scheduler:UpdateSchedule
+              Resource: !Sub "arn:aws:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/todo-*"
+            - Effect: Allow
+              Action: iam:PassRole
+              Resource: !GetAtt ReminderSchedulerRole.Arn
+
   TodoUserPool:
     Type: AWS::Cognito::UserPool
     Properties:
@@ -299,6 +375,16 @@ Resources:
       Value: !Ref TodoUserPoolClient
 
 Outputs:
+  ReminderTopicArn:
+    Description: "SNS topic for task reminders (ai-assistant parameter ReminderTopicArn)"
+    Value: !Ref ReminderTopic
+    Export:
+      Name: !Sub "${AWS::StackName}-ReminderTopicArn"
+  SchedulerRoleArn:
+    Description: "Role EventBridge Scheduler uses to publish reminders (ai-assistant parameter SchedulerRoleArn)"
+    Value: !GetAtt ReminderSchedulerRole.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-SchedulerRoleArn"
   MainHttpApi:
     Value: !Join [ '', ['https://', !Ref MainHttpApi, '.execute-api.', !Ref 'AWS::Region', '.amazonaws.com/dev'] ]
     Export:
