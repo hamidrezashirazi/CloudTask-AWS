@@ -1,47 +1,45 @@
 import boto3
-import json
 import os
 import logging
-import uuid
-from datetime import datetime
+
+from auth import (caller_id, path_user_ok, forbidden, not_found, bad_request,
+                  parse_body, log_request, respond)
 
 client = boto3.client('dynamodb', region_name=os.environ.get('AWS_REGION', 'us-east-1'))
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
-def addTodoNotes(todoID, notes):
-    response = client.update_item(
+MAX_NOTES = 5000
+
+def addTodoNotes(todoID, userID, notes):
+    # Atomic ownership check, same as completeTodo.
+    client.update_item(
         TableName=os.environ['TODO_TABLE'],
         Key={
             'todoID': {
                 'S': todoID
             }
         },
-        ConditionExpression="attribute_exists(todoID)",
+        ConditionExpression="attribute_exists(todoID) AND userID = :u",
         UpdateExpression="SET notes = :b",
-        ExpressionAttributeValues={':b': {'S': notes}}
+        ExpressionAttributeValues={':b': {'S': notes}, ':u': {'S': userID}}
     )
-    response = {}
-    response["Update"] = "Success"
 
-    return json.dumps(response)
 def lambda_handler(event, context):
-    logger.info(event)
-    eventBody = json.loads(event["body"])
+    log_request(logger, event)
+    if not path_user_ok(event):
+        return forbidden()
+
+    eventBody, err = parse_body(event)
+    if err:
+        return err
+    notes = eventBody.get("notes")
+    if not isinstance(notes, str) or len(notes) > MAX_NOTES:
+        return bad_request(f"notes must be a string (max {MAX_NOTES} chars)")
 
     todoID = event['pathParameters']['todoID']
-    notes = eventBody["notes"]
-    
-    logger.info(f'adding notes for : {todoID}')
-    response = addTodoNotes(todoID, notes)
-    
-    return {
-        'statusCode': 200,
-        'headers': {
-            'Access-Control-Allow-Origin': os.environ.get('ALLOWED_ORIGIN', '*'),
-            'Access-Control-Allow-Headers': 'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token',
-            'Access-Control-Allow-Methods': 'GET, POST',
-            'Content-Type': 'application/json'
-        },
-        'body': response
-    }
+    try:
+        addTodoNotes(todoID, caller_id(event), notes)
+    except client.exceptions.ConditionalCheckFailedException:
+        return not_found()
+    return respond(200, {"Update": "Success"}, methods='GET, POST')

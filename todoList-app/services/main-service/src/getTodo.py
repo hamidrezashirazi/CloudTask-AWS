@@ -1,7 +1,8 @@
 import boto3
-import json
 import os
 import logging
+
+from auth import caller_id, path_user_ok, forbidden, not_found, log_request, respond
 
 client = boto3.client('dynamodb', region_name=os.environ.get('AWS_REGION', 'us-east-1'))
 logger = logging.getLogger()
@@ -29,32 +30,16 @@ def getTodo(todoID):
             }
         }
     )
-    if "Item" not in response:
-        return None
-    response = getTodoJson(response["Item"])
-    return json.dumps(response)
+    return response.get("Item")
 
 def lambda_handler(event, context):
-    logger.info(event)
+    log_request(logger, event)
+    if not path_user_ok(event):
+        return forbidden()
+
     todoID = event['pathParameters']['todoID']
-    print(f'Getting todo: {todoID}')
-    items = getTodo(todoID)
-    if items is None:
-        return {
-            'statusCode': 404,
-            'headers': {
-                'Access-Control-Allow-Origin': os.environ.get('ALLOWED_ORIGIN', '*'),
-                'Content-Type': 'application/json'
-            },
-            'body': json.dumps({"message": "Todo not found"})
-        }
-    return {
-        'statusCode': 200,
-        'headers': {
-            'Access-Control-Allow-Origin': os.environ.get('ALLOWED_ORIGIN', '*'),
-            'Access-Control-Allow-Headers': 'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token',
-            'Access-Control-Allow-Methods': 'GET',
-            'Content-Type': 'application/json'
-        },
-        'body': items
-    }
+    item = getTodo(todoID)
+    # Ownership check: the stored owner must be the caller.
+    if item is None or item["userID"]["S"] != caller_id(event):
+        return not_found()
+    return respond(200, getTodoJson(item), methods='GET')

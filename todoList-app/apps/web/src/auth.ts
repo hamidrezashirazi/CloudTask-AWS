@@ -33,7 +33,7 @@ export function login(username: string, password: string): void {
                 RefreshToken: result.getRefreshToken()
             };
             localStorage.setItem('sessionTokens', JSON.stringify(sessionTokens));                                                                                                                   
-            localStorage.setItem('userID', username);                                                                                                                                             
+            localStorage.setItem('userID', result.getIdToken().payload.sub);                                                                                                                                             
             window.location.href = './home.html'; 
         },
         onFailure: (err: Error) => {
