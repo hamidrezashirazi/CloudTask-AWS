@@ -1,0 +1,4 @@
+# secrets: per-user refresh token written by get_refresh_token.py
+mcp.env
+.venv/
+__pycache__/

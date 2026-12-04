@@ -3,8 +3,9 @@ import json
 import os
 import logging
 from collections import defaultdict
-from boto3.dynamodb.conditions import Key
 import re
+
+from auth import caller_id, path_user_ok, forbidden, log_request, respond
 
 client = boto3.client('dynamodb', region_name=os.environ.get('AWS_REGION', 'us-east-1'))
 logger = logging.getLogger()
@@ -27,7 +28,7 @@ def getTodosJson(items):
         todo["completed"] = item["completed"]["BOOL"]
         todoList["todos"].append(todo)
     return todoList
- 
+
 def getTodos(userID):
     # Use the DynamoDB API Query to retrieve todos from the table that belong
     # to the specified userID.
@@ -46,11 +47,8 @@ def getTodos(userID):
             }
         }
     )
-    logging.info(response["Items"])
     todoList = getTodosJson(response["Items"])
-    items = json.dumps(todoList)
-    data = json.loads(items)
-    response = defaultdict(list)
+    data = json.loads(json.dumps(todoList))
     sortedData1 = sorted(data.get("todos", []), key = lambda i: i["dateCreated"], reverse=True)
     sortedData2 = sorted(sortedData1, key = lambda i: i["dateDue"])
     sortedData3 = sorted(sortedData2, key = lambda i: i["completed"])
@@ -68,50 +66,26 @@ def getTodos(userID):
         todo["completed"] = item["completed"]
 
         response["todos"].append(todo)
-    logger.info(response)
     return response
 
 def getSearchedTodos(userID, filter):
-    items = getTodos(userID)
-    data = items
+    data = getTodos(userID)
     response = defaultdict(list)
-    
+
     for item in data["todos"]:
-        todo = {}
-        if re.search(re.escape(filter), item["title"], re.IGNORECASE): 
-            todo["todoID"] = item["todoID"]
-            todo["userID"] = item["userID"]
-            todo["dateCreated"] = item["dateCreated"]
-            todo["title"] = item ["title"]
-            todo["description"] = item["description"]
-            todo["notes"] = item["notes"]
-            todo["dateDue"] = item["dateDue"]
-            todo["completed"] = item["completed"]
-            response["todos"].append(todo)
-    
-    logging.info(response)
+        if re.search(re.escape(filter), item["title"], re.IGNORECASE):
+            response["todos"].append(dict(item))
     return response
 
 def lambda_handler(event, context):
-    logger.info(event)
-    userID = event["pathParameters"]["userID"]
-    if (event["rawQueryString"] == ''):
-        print(f"Getting all todos for user {userID}")
+    log_request(logger, event)
+    if not path_user_ok(event):
+        return forbidden()
+    userID = caller_id(event)
+
+    if (event.get("rawQueryString") or '') == '':
         response = getTodos(userID)
-        logger.info(response)
     else:
-        print(f"Getting filtered for user {userID}")
         filter = (event.get("queryStringParameters") or {}).get("search", "")
         response = getSearchedTodos(userID, filter)
-        logger.info(response)
-    return {
-        'statusCode': 200,
-        'headers': {
-            'Access-Control-Allow-Origin': os.environ.get('ALLOWED_ORIGIN', '*'),
-            'Access-Control-Allow-Headers': 'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token',
-            'Access-Control-Allow-Methods': 'GET',
-            'Content-Type': 'application/json'
-        },
-        'body': json.dumps(response)
-    }
-
+    return respond(200, response, methods='GET')

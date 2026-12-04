@@ -4,6 +4,8 @@ import os
 import logging
 from collections import defaultdict
 
+from auth import caller_id, path_user_ok, forbidden, not_found, log_request, respond
+
 dynamo = boto3.client('dynamodb', region_name=os.environ.get('AWS_REGION', 'us-east-1'))
 s3 = boto3.resource('s3')
 logger = logging.getLogger()
@@ -24,7 +26,7 @@ def getFilesJson(items):
         file["filePath"] = item["filePath"]["S"]
         fileList["files"].append(file)
     return fileList
- 
+
 def getTodosFiles(todoID):
     # Use the DynamoDB API Query to retrieve todo files from the table that belong
     # to the specified todoID.
@@ -43,28 +45,28 @@ def getTodosFiles(todoID):
             }
         }
     )
-    logging.info(response["Items"])
     fileList = getFilesJson(response["Items"])
     return json.dumps(fileList)
 
 
-def deleteTodo(todoID):
-    response = dynamo.delete_item(
+def deleteTodo(todoID, userID):
+    # Atomic ownership check: only deletes if the todo exists AND is the caller's.
+    dynamo.delete_item(
         TableName=os.environ['TODO_TABLE'],
         Key={
             'todoID': {
                 'S': todoID
             }
-        }
+        },
+        ConditionExpression="attribute_exists(todoID) AND userID = :u",
+        ExpressionAttributeValues={':u': {'S': userID}}
     )
-    logging.info(f"{todoID} deleted")
-    return response
+    logger.info(f"{todoID} deleted")
 
 def deleteTodoFilesS3(userID, todoID):
     prefix = userID + "/" + todoID + "/"
     for key in bucket.objects.filter(Prefix=prefix):
         key.delete()
-        logging.info(f"{key} deleted")
     return (f"{todoID} files deleted from s3")
 
 def deleteTodoFilesDynamo(todoID):
@@ -81,32 +83,25 @@ def deleteTodoFilesDynamo(todoID):
                     }
                 }
             )
-            logging.info(f"{fileID} deleted")
         return (f"{todoID} files deleted from dynamoDB")
     else:
-        logging.info(f"{todoID}: no files to delete")
         return (f"{todoID}: no files to delete")
 
 
 def lambda_handler(event, context):
-    logger.info(event)
+    log_request(logger, event)
+    if not path_user_ok(event):
+        return forbidden()
+    userID = caller_id(event)
     todoID = event["pathParameters"]["todoID"]
-    userID = event["pathParameters"]["userID"]
 
-    print(f"deleting todo {todoID}")
+    # Delete the todo first, with the ownership condition. If the caller
+    # doesn't own it, nothing (todo, files, S3 objects) gets touched.
+    try:
+        deleteTodo(todoID, userID)
+    except dynamo.exceptions.ConditionalCheckFailedException:
+        return not_found()
+
     deleteTodoFilesS3(userID, todoID)
     deleteTodoFilesDynamo(todoID)
-    deleteTodo(todoID)
-
-    responseBody = {}
-    responseBody["status"] = "success"
-    return {
-        'statusCode': 200,
-        'headers': {
-            'Access-Control-Allow-Origin': os.environ.get('ALLOWED_ORIGIN', '*'),
-            'Access-Control-Allow-Headers': 'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token',
-            'Access-Control-Allow-Methods': 'GET, DELETE, POST',
-            'Content-Type': 'application/json'
-        },
-        'body': json.dumps(responseBody)  
-    }
+    return respond(200, {"status": "success"}, methods='GET, DELETE, POST')

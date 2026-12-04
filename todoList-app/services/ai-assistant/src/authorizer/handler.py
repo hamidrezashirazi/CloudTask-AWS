@@ -72,16 +72,22 @@ def lambda_handler(event, context):
 
         header = jwt.get_unverified_header(token)
         public_key = _get_public_key(header['kid'])
+        issuer = (f"https://cognito-idp.{os.environ['COGNITO_REGION']}.amazonaws.com/"
+                  f"{os.environ['COGNITO_USER_POOL_ID']}")
         payload = jwt.decode(
             token,
             public_key,
             algorithms=['RS256'],
             audience=client_id,
+            issuer=issuer,
+            options={'require': ['exp', 'iss', 'aud', 'sub']},
         )
         if payload.get('token_use') != 'id':
             logger.info(json.dumps({'level': 'INFO', 'result': 'Deny', 'reason': 'wrong token_use'}))
             return _policy('anonymous', 'Deny', method_arn)
-        user_id = payload.get('email') or payload.get('cognito:username', 'unknown')
+        # Must match how the REST API identifies users (main-service auth.py uses
+        # the JWT 'sub'). 'sub' is immutable; email can change.
+        user_id = payload['sub']
         logger.info(json.dumps({
             'level': 'INFO',
             'result': 'Allow',
