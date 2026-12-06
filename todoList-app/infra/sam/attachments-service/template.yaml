@@ -206,11 +206,15 @@ Resources:
             AllowedOrigins:
               - !Ref FrontendOrigin
 
-  TodoFilesBucketOAI:
-    Type: AWS::CloudFront::CloudFrontOriginAccessIdentity
+  TodoFilesBucketOAC:
+    Type: AWS::CloudFront::OriginAccessControl
     Properties:
-      CloudFrontOriginAccessIdentityConfig:
-        Comment: !Join ['', ['access-identity-', !Ref TodoFilesBucket, '.s3.amazonaws.com'] ]
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-oac"
+        Description: !Sub "OAC for ${TodoFilesBucket}"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
 
   TodoFilesBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -224,7 +228,10 @@ Resources:
               - 's3:GetObject'
             Resource: !Join ['', [!GetAtt 'TodoFilesBucket.Arn', '/*'] ]
             Principal:
-              AWS: !Sub 'arn:aws:iam::cloudfront:user/CloudFront Origin Access Identity ${TodoFilesBucketOAI}'
+              Service: cloudfront.amazonaws.com
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${TodoFilesBucketCF}'
 
   TodoFilesBucketCF:
     Type: AWS::CloudFront::Distribution
@@ -254,7 +261,8 @@ Resources:
           ViewerProtocolPolicy: redirect-to-https
         Origins:
           - S3OriginConfig:
-              OriginAccessIdentity: !Sub 'origin-access-identity/cloudfront/${TodoFilesBucketOAI}'
+              OriginAccessIdentity: ''
+            OriginAccessControlId: !GetAtt TodoFilesBucketOAC.Id
             DomainName: !Join ['', [!Ref 'TodoFilesBucket', '.s3.', !Ref 'AWS::Region', '.amazonaws.com'] ]
             Id: !Join ['', [!Ref 'TodoFilesBucket', '.s3.', !Ref 'AWS::Region', '.amazonaws.com'] ]
         ViewerCertificate:
