@@ -704,6 +704,12 @@ p {
     cursor: pointer;
 }
 
+.site-footer {
+    display: block;
+    text-align: center;
+    margin: 32px 0;
+}
+
 .btn-modal-save     { background: var(--teal); color: #fff; }
 .btn-modal-secondary { background: var(--surface); color: var(--text-primary); border: 1px solid var(--border); }
 .btn-modal-complete { background: var(--teal-light); color: var(--teal); border: 1px solid var(--teal-border); }
